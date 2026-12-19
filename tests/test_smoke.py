@@ -179,7 +179,7 @@ def test_ollama_uses_single_image_requests_then_text_model(monkeypatch):
         assert json["model"] == "llama3.2"
         assert "VISUAL OBSERVATIONS FROM THE ACTUAL VIDEO FRAMES" in json["messages"][0]["content"]
         assert "frame-b" not in json["messages"][0]["content"]
-        assert json["messages"][0]["content"].count("A person is speaking") == 4
+        assert json["messages"][0]["content"].count("A person is speaking") == 3
         return FakeResponse(json_module.dumps({
             "recommended_title": "A person explains a topic",
             "title_options": ["A person explains a topic"],
@@ -257,3 +257,28 @@ def test_youtube_publisher_sends_supported_disclosure_fields(monkeypatch, tmp_pa
     assert captured['body']['status']['containsSyntheticMedia'] is True
     assert 'containsPaidPromotion' not in captured['body']['status']
     assert captured['body']['paidProductPlacementDetails']['hasPaidProductPlacement'] is True
+
+
+def test_ollama_fails_clearly_when_all_vision_frames_are_empty(monkeypatch):
+    import app.services as services
+
+    calls = []
+    class FakeResponse:
+        ok = True
+        status_code = 200
+        reason = "OK"
+        text = ""
+        def json(self):
+            return {"message": {"content": ""}}
+
+    def fake_post(url, json, timeout):
+        calls.append(json["model"])
+        return FakeResponse()
+
+    monkeypatch.setattr("requests.post", fake_post)
+    with pytest.raises(services.AnalysisError, match="no usable descriptions"):
+        services._ollama_analyze(
+            ["frame-a", "frame-b", "frame-c", "frame-d"],
+            "", "clip.mp4", "short", [0, 1, 2, 3]
+        )
+    assert calls == ["moondream"] * 4
