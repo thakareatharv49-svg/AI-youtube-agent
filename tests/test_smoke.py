@@ -17,7 +17,7 @@ def app_client(tmp_path, monkeypatch):
     async def no_background_worker(application):
         yield
     main.app.router.lifespan_context = no_background_worker
-    analysis_result = lambda path, filename, video_type: {
+    analysis_result = lambda path, filename, video_type, progress_callback=None: {
         'title': 'A genuinely analyzed title', 'description': 'A content-specific description.',
         'tags': ['demo', 'video'], 'summary': 'The sampled clip shows a test scene.',
         'title_options': ['Alternative one', 'Alternative two'], 'key_moments': [],
@@ -75,7 +75,7 @@ def test_real_ffmpeg_frame_extraction_and_analysis(tmp_path, monkeypatch):
     result = subprocess.run([ffmpeg, '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=320x240:d=4:r=10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(video)], capture_output=True)
     assert result.returncode == 0
     monkeypatch.delenv('OPENAI_API_KEY', raising=False)
-    monkeypatch.setattr(services, '_ollama_analyze', lambda frames, transcript, filename, video_type, frame_times: {
+    monkeypatch.setattr(services, '_ollama_analyze', lambda frames, transcript, filename, video_type, frame_times, progress_callback=None: {
         'recommended_title': 'Blue scene explained', 'description': 'The sampled frames show a blue scene.',
         'tags': ['blue', 'scene'], 'hashtags': ['BlueScene'], 'content_summary': 'A blue scene is visible.',
         'title_options': ['Blue scene explained', 'A closer look at the blue scene'], 'key_moments': []})
