@@ -316,22 +316,19 @@ def approve(video_id:int):
     event(video_id,'approved','Customer approved title and description'); return RedirectResponse(f'/videos/{video_id}',status_code=303)
 
 @app.post('/videos/{video_id}/publish')
-def publish(video_id:int):
-    v=get_video(video_id)
-    if not v['approved']: raise HTTPException(400,'Customer approval is required before publishing')
-    if not v['channel_id']: raise HTTPException(400,'Select a connected YouTube channel before publishing')
-    with connect() as db: ch=db.execute('SELECT * FROM channels WHERE channel_id=?',(v['channel_id'],)).fetchone()
-    if not ch: raise HTTPException(400,'Selected YouTube channel is no longer connected')
-    if not v['stored_path'] or not Path(v['stored_path']).exists(): raise HTTPException(400,'Video file is unavailable locally')
+def publish(video_id:int,scheduled_at:str=Form(...)):
+    video=get_video(video_id)
+    if not video['approved']: raise HTTPException(400,'Customer approval is required before scheduling')
     try:
-        video_id_y=YouTubePublisher().publish(file_path=v['stored_path'],title=v['title'],description=v['description'],channel_id=v['channel_id'],visibility=v['visibility'],credentials_blob=ch['encrypted_credentials'],tags=[x.strip() for x in (v.get('tags') or '').split(',') if x.strip()],made_for_kids=bool(v['made_for_kids']),contains_synthetic_media=bool(v['contains_synthetic_media']),contains_paid_promotion=bool(v['contains_paid_promotion']))
-        url='https://www.youtube.com/watch?v='+video_id_y
-        with connect() as db: db.execute("UPDATE videos SET status='published',youtube_video_id=?,youtube_url=?,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",(video_id_y,url,v['id'])); db.commit()
-        event(v['id'],'published',url)
-    except Exception as exc:
-        with connect() as db: db.execute("UPDATE videos SET status='failed',error=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(str(exc),v['id'])); db.commit()
-        event(v['id'],'publish_failed',str(exc))
-    return RedirectResponse(f"/videos/{v['id']}",status_code=303)
+        from datetime import datetime
+        scheduled=datetime.fromisoformat(scheduled_at)
+        if scheduled.tzinfo: scheduled=scheduled.astimezone().replace(tzinfo=None)
+        if scheduled <= datetime.now(): raise HTTPException(400,'Choose a future publishing date and time.')
+        stamp=scheduled.isoformat(timespec='seconds')
+    except ValueError: raise HTTPException(400,'Enter a valid publishing date and time.')
+    accepted=enqueue_publishing([video_id],stamp)
+    if not accepted: raise HTTPException(400,'Select a connected channel and complete all required disclosures before scheduling.')
+    return RedirectResponse(f'/videos/{video_id}',status_code=303)
 
 @app.post('/videos/{video_id}/retry')
 def retry(video_id:int):
