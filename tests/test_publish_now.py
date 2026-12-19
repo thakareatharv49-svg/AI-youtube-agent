@@ -44,13 +44,14 @@ def _approved_video(tmp_path):
 
 def test_publish_now_publishes_approved_video_immediately(app_client,tmp_path,monkeypatch):
     import app.main as main
+    import app.integrations.youtube as youtube
     video_id=_approved_video(tmp_path)
     calls={}
     class FakePublisher:
         def publish(self,**kwargs):
             calls.update(kwargs)
             return 'youtube-now-id'
-    monkeypatch.setattr(main,'YouTubePublisher',FakePublisher)
+    monkeypatch.setattr(youtube,'YouTubePublisher',FakePublisher)
     response=app_client.post(f'/videos/{video_id}/publish-now',follow_redirects=False)
     assert response.status_code==303
     assert calls['channel_id']=='UC-now'
