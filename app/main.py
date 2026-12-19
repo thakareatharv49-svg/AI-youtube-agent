@@ -176,6 +176,91 @@ def drive_import(file_id:str=Form(...),channel_id:str=Form(...),video_type:str=F
     except Exception as exc:
         target.unlink(missing_ok=True); raise HTTPException(400,f'Drive import failed: {exc}')
 
+@app.post('/videos/bulk-approve')
+def bulk_approve(video_ids:list[int]=Form(...)):
+    if len(video_ids)>100: raise HTTPException(400,'Bulk approval is limited to 100 videos.')
+    approved=[]
+    with connect() as db:
+        for vid in dict.fromkeys(video_ids):
+            row=db.execute("SELECT * FROM videos WHERE id=?",(vid,)).fetchone()
+            if not row or row['status']!='awaiting_approval': continue
+            if not row['title'] or not row['title'].strip() or not row['description'] or not row['description'].strip(): continue
+            if any(row[k] is None for k in ('made_for_kids','contains_synthetic_media','contains_paid_promotion')): continue
+            db.execute("UPDATE videos SET approved=1,status='approved',updated_at=CURRENT_TIMESTAMP WHERE id=?",(vid,))
+            approved.append(vid)
+        db.commit()
+    for vid in approved: event(vid,'approved','Bulk approved after review')
+    return RedirectResponse('/',status_code=303)
+
+@app.post('/queue/publish')
+def queue_publish(video_ids:list[int]=Form(...),scheduled_at:str=Form(...)):
+    if len(video_ids)>100: raise HTTPException(400,'Bulk scheduling is limited to 100 videos.')
+    try:
+        from datetime import datetime
+        scheduled=datetime.fromisoformat(scheduled_at)
+        if scheduled.tzinfo: scheduled=scheduled.astimezone().replace(tzinfo=None)
+        stamp=scheduled.isoformat(timespec='seconds')
+    except ValueError: raise HTTPException(400,'Enter a valid publishing date and time.')
+    accepted=enqueue_publishing(list(dict.fromkeys(video_ids)),stamp)
+    if not accepted: raise HTTPException(400,'No eligible approved videos selected. Review and approve videos first.')
+    return RedirectResponse('/',status_code=303)
+
+@app.post('/queue/{queue_type}/pause')
+def pause_queue(queue_type:str):
+    if queue_type not in ('analysis','publishing'): raise HTTPException(404,'Unknown queue')
+    set_setting(queue_type+'_paused','1')
+    return RedirectResponse('/',status_code=303)
+
+@app.post('/queue/{queue_type}/resume')
+def resume_queue(queue_type:str):
+    if queue_type not in ('analysis','publishing'): raise HTTPException(404,'Unknown queue')
+    set_setting(queue_type+'_paused','0')
+    return RedirectResponse('/',status_code=303)
+
+@app.post('/queue/analysis/{queue_id}/retry')
+def retry_analysis_queue(queue_id:int):
+    with connect() as db:
+        row=db.execute("SELECT video_id FROM analysis_queue WHERE id=? AND status='failed'",(queue_id,)).fetchone()
+        if not row: raise HTTPException(404,'Failed analysis item not found')
+        db.execute("UPDATE analysis_queue SET status='queued',error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",(queue_id,))
+        db.execute("UPDATE videos SET status='analysis_queued',error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",(row['video_id'],)); db.commit()
+    event(row['video_id'],'analysis_retry_requested','Returned to analysis queue')
+    return RedirectResponse('/',status_code=303)
+
+@app.post('/queue/publishing/{queue_id}/retry')
+def retry_publish_queue(queue_id:int):
+    with connect() as db:
+        row=db.execute("SELECT video_id FROM publishing_queue WHERE id=? AND status='failed'",(queue_id,)).fetchone()
+        if not row: raise HTTPException(404,'Failed publishing item not found')
+        db.execute("UPDATE publishing_queue SET status='scheduled',error=NULL,scheduled_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",(queue_id,))
+        db.execute("UPDATE videos SET status='approved',error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND approved=1",(row['video_id'],)); db.commit()
+    event(row['video_id'],'publishing_retry_requested','Returned to publishing queue')
+    return RedirectResponse('/',status_code=303)
+
+@app.post('/queue/publishing/{queue_id}/remove')
+def remove_publish_queue(queue_id:int):
+    with connect() as db:
+        row=db.execute("SELECT video_id FROM publishing_queue WHERE id=? AND status IN ('scheduled','failed')",(queue_id,)).fetchone()
+        if not row: raise HTTPException(404,'Removable publishing item not found')
+        db.execute("UPDATE publishing_queue SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE id=?",(queue_id,)); db.commit()
+    event(row['video_id'],'publishing_cancelled','Removed from publishing queue')
+    return RedirectResponse('/',status_code=303)
+
+@app.post('/queue/publishing/{queue_id}/move')
+def move_publish_queue(queue_id:int,direction:str=Form(...)):
+    if direction not in ('up','down'): raise HTTPException(400,'Invalid move direction')
+    with connect() as db:
+        current=db.execute("SELECT id,position FROM publishing_queue WHERE id=? AND status='scheduled'",(queue_id,)).fetchone()
+        if not current: raise HTTPException(404,'Scheduled item not found')
+        op='<' if direction=='up' else '>'
+        order='DESC' if direction=='up' else 'ASC'
+        other=db.execute("SELECT id,position FROM publishing_queue WHERE status='scheduled' AND position "+op+" ? ORDER BY position "+order+",id "+order+" LIMIT 1",(current['position'],)).fetchone()
+        if other:
+            db.execute("UPDATE publishing_queue SET position=? WHERE id=?",(other['position'],current['id']))
+            db.execute("UPDATE publishing_queue SET position=? WHERE id=?",(current['position'],other['id']))
+            db.commit()
+    return RedirectResponse('/',status_code=303)
+
 @app.get('/videos/{video_id}',response_class=HTMLResponse)
 def video_detail(request:Request,video_id:int):
     video=get_video(video_id)
