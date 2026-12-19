@@ -1,6 +1,29 @@
 from datetime import datetime, timedelta
 from app.database import connect
 from app.queue_service import enqueue_analysis, enqueue_publishing, set_setting, process_analysis_once
+import pytest
+from fastapi.testclient import TestClient
+
+
+@pytest.fixture
+def app_client(tmp_path, monkeypatch):
+    import app.main as main
+    import app.database as database
+    import app.queue_service as queue_service
+    database.DB_PATH = tmp_path / 'queue-test.db'
+    main.STORAGE = tmp_path / 'videos'
+    main.STORAGE.mkdir()
+    main.init_db()
+    set_setting('analysis_paused', '1')
+    set_setting('publishing_paused', '1')
+    analysis_result = lambda path, filename, video_type: {
+        'title': 'A genuinely analyzed title', 'description': 'A content-specific description.',
+        'tags': ['demo', 'video'], 'summary': 'A test scene.',
+        'title_options': [], 'key_moments': [], 'provider': 'test model',
+        'duration': 5, 'transcript': ''}
+    monkeypatch.setattr(queue_service, 'analyze_video', analysis_result)
+    with TestClient(main.app) as client:
+        yield client
 
 
 def test_queue_tables_are_created_and_persist(app_client):
