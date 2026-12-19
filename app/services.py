@@ -129,11 +129,16 @@ def _ollama_analyze(frames, transcript, filename, video_type, frame_times):
         result=_ollama_post(host,payload,f"vision ({vision_model}, frame {index+1})")
         observation=(result.get('message') or {}).get('content','').strip()
         if not observation:
-            raise AnalysisError(
-                f"Ollama vision model '{vision_model}' returned an empty description for sampled frame {index+1}. "
-                "Check that the configured model supports image input."
-            )
+            # Vision models can return an empty answer for individual frames.
+            # Keep analysing the remaining samples instead of failing the whole video.
+            continue
         observations.append(f"Frame {int(stamp//60):02d}:{int(stamp%60):02d}: {observation}")
+
+    if not observations:
+        raise AnalysisError(
+            f"Ollama vision model '{vision_model}' returned no usable descriptions "
+            f"for any of the {len(indexes)} sampled frames. Check the model or retry analysis."
+        )
 
     prompt=_prompt(transcript,filename,video_type,frame_times)
     prompt += "\\n\\nVISUAL OBSERVATIONS FROM THE ACTUAL VIDEO FRAMES:\\n" + "\\n".join(observations)
