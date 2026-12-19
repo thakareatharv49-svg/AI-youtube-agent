@@ -1,6 +1,5 @@
 """Persistent background workers for video analysis and scheduled publishing."""
 import json
-import time
 from datetime import datetime
 from pathlib import Path
 
@@ -73,8 +72,11 @@ def enqueue_publishing(video_ids, scheduled_at):
     accepted = []
     with connect() as db:
         for video_id in video_ids:
-            row = db.execute("SELECT approved,status FROM videos WHERE id=?", (video_id,)).fetchone()
-            if not row or not row["approved"] or row["status"] not in ("approved", "awaiting_approval"):
+            row = db.execute("SELECT approved,status,channel_id,stored_path,made_for_kids,contains_synthetic_media,contains_paid_promotion FROM videos WHERE id=?", (video_id,)).fetchone()
+            if (not row or not row["approved"] or row["status"] != "approved"
+                    or not row["channel_id"] or not row["stored_path"] or not Path(row["stored_path"]).is_file()
+                    or any(row[key] is None for key in ("made_for_kids","contains_synthetic_media","contains_paid_promotion"))
+                    or not db.execute("SELECT 1 FROM channels WHERE channel_id=?", (row["channel_id"],)).fetchone()):
                 continue
             if db.execute("SELECT 1 FROM publishing_queue WHERE video_id=? AND status IN ('scheduled','processing')", (video_id,)).fetchone():
                 continue
