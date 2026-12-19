@@ -5,7 +5,9 @@ A local-first YouTube publishing workspace for finished videos. It does **not** 
 ## What is implemented
 
 - FastAPI dashboard, persistent SQLite Video Library, activity history, search/filter, retry and delete.
-- Direct upload and Google Drive file-ID import (Drive file is downloaded only through the authorized Google account).
+- Direct upload (single file or batches up to 100) and Google Drive file-ID import (Drive file is downloaded only through the authorized Google account).
+- Persistent SQLite-backed analysis and scheduled-publishing queues with in-process background workers, pause/resume, failed-job retry, queue removal, publishing reordering, and recovery of in-flight jobs after restart.
+- Bulk review/approval for analyzed videos and scheduled publishing of approved videos only. Scheduled jobs publish automatically when due while the publishing queue is running.
 - Hybrid video analysis:
   - If `OPENAI_API_KEY` is set: extracts 10 evenly spaced representative frames (configurable), transcribes audio in 8-minute chunks with OpenAI transcription, and sends frames + transcript to an OpenAI vision model for grounded title/description/tags. If the cloud analysis request fails, it falls back to local Ollama vision when available.
   - Without an OpenAI key: sends sampled frames one at a time to a local Ollama vision model (default `moondream`), then uses a separate local text model (default `llama3.2`) to generate structured metadata. This avoids sending a large multi-image payload to the vision model. Local inference has no per-call cloud model charge but depends on local hardware/model availability. Optional local speech transcription can be enabled with faster-whisper.
@@ -103,7 +105,7 @@ The first analysis may be slow while the model loads. Use a vision-capable model
 
 ## Important limitations before public SaaS launch
 
-This is a single-user local application, not yet a multi-tenant hosted SaaS. Before exposing it to customers, add user login, workspace/tenant isolation, CSRF protection, HTTPS-only cookies, rate limiting, background job workers, managed object storage, per-tenant OAuth token encryption/key management, deletion/retention controls, audit/security review, and YouTube API compliance checks. OAuth scopes include YouTube read/upload and Drive read access. Use only channels and Drive files the authorizing user is entitled to manage.
+This is a single-user local application, not yet a multi-tenant hosted SaaS. Before exposing it to customers, add user login, workspace/tenant isolation, CSRF protection, HTTPS-only cookies, rate limiting, dedicated external/distributed job workers, managed object storage, per-tenant OAuth token encryption/key management, deletion/retention controls, audit/security review, and YouTube API compliance checks. OAuth scopes include YouTube read/upload and Drive read access. Use only channels and Drive files the authorizing user is entitled to manage.
 
 ## Troubleshooting
 
@@ -111,5 +113,5 @@ This is a single-user local application, not yet a multi-tenant hosted SaaS. Bef
 - `Configure GOOGLE_CLIENT_ID...`: complete the OAuth setup above.
 - `Could not connect to Ollama`: ensure `ollama serve` is running and the configured vision model is pulled.
 - `Video analysis needs FFmpeg`: reinstall requirements; `imageio-ffmpeg` supplies an FFmpeg binary.
-- `Analysis failed`: open the video record to see the provider error, correct the configuration, then click Analyze video again.
+- `Analysis failed`: open the video record to see the provider error, correct the configuration, then retry from the analysis queue or video record.\n- Queue paused: use the Resume control on the corresponding queue panel.\n- Scheduled videos are not publishing: confirm the publishing queue is resumed, the scheduled time has arrived, the video remains approved, and its selected channel is connected.
 - Google OAuth redirect mismatch: the redirect URI in Google Cloud must exactly match `GOOGLE_REDIRECT_URI`.
