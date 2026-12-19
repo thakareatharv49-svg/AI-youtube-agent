@@ -40,7 +40,8 @@ def init_db():
             video_id INTEGER NOT NULL UNIQUE REFERENCES videos(id) ON DELETE CASCADE,
             status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','processing','completed','failed')),
             position INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
-            error TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+            stage TEXT NOT NULL DEFAULT 'queued', progress INTEGER, progress_message TEXT DEFAULT '',
+            started_at TEXT, error TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
         db.execute("""CREATE TABLE IF NOT EXISTS publishing_queue (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             video_id INTEGER NOT NULL UNIQUE REFERENCES videos(id) ON DELETE CASCADE,
@@ -50,11 +51,14 @@ def init_db():
             created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
         db.execute("""CREATE TABLE IF NOT EXISTS queue_settings (
             key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+        analysis_columns = {r[1] for r in db.execute("PRAGMA table_info(analysis_queue)").fetchall()}
+        for name, definition in [("stage", "TEXT NOT NULL DEFAULT 'queued'"), ("progress", "INTEGER"), ("progress_message", "TEXT DEFAULT ''"), ("started_at", "TEXT")]:
+            if name not in analysis_columns: db.execute(f"ALTER TABLE analysis_queue ADD COLUMN {name} {definition}")
         db.execute("INSERT OR IGNORE INTO queue_settings(key,value) VALUES('analysis_paused','0')")
         db.execute("INSERT OR IGNORE INTO queue_settings(key,value) VALUES('publishing_paused','0')")
         db.execute("CREATE INDEX IF NOT EXISTS idx_analysis_queue_status_position ON analysis_queue(status,position,id)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_publishing_queue_status_schedule ON publishing_queue(status,scheduled_at,position,id)")
-        db.execute("UPDATE analysis_queue SET status='queued',updated_at=CURRENT_TIMESTAMP WHERE status='processing'")
+        db.execute("UPDATE analysis_queue SET status='queued',stage='queued',progress=0,progress_message='Waiting for analysis worker',started_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE status='processing'")
         db.execute("UPDATE publishing_queue SET status='failed',error='Worker interrupted during publishing; verify the YouTube channel before retrying to avoid duplicate uploads.',updated_at=CURRENT_TIMESTAMP WHERE status='processing'")
         db.execute("UPDATE videos SET status='failed',error='Publishing was interrupted. Check YouTube Studio before retrying.',updated_at=CURRENT_TIMESTAMP WHERE id IN (SELECT video_id FROM publishing_queue WHERE status='failed' AND error LIKE 'Worker interrupted during publishing%')")
         db.commit()

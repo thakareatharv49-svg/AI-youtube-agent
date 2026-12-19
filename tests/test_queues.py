@@ -26,7 +26,7 @@ def app_client(tmp_path, monkeypatch):
         'tags': ['demo', 'video'], 'summary': 'A test scene.',
         'title_options': [], 'key_moments': [], 'provider': 'test model',
         'duration': 5, 'transcript': ''}
-    monkeypatch.setattr(queue_service, 'analyze_video', analysis_result)
+    monkeypatch.setattr(queue_service, 'analyze_video', lambda path, filename, video_type, progress_callback=None: analysis_result(path, filename, video_type))
     with TestClient(main.app) as client:
         yield client
 
@@ -55,7 +55,31 @@ def test_analysis_queue_respects_pause_and_processes_item(app_client, tmp_path):
         saved = db.execute("SELECT status,title FROM videos WHERE id=?", (video_id,)).fetchone()
     assert queue['status'] == 'completed'
     assert saved['status'] == 'awaiting_approval'
+    with connect() as db:
+        progress = db.execute("SELECT stage,progress,progress_message,started_at FROM analysis_queue WHERE video_id=?", (video_id,)).fetchone()
+    assert progress['stage'] == 'completed'
+    assert progress['progress'] == 100
+    assert progress['progress_message'] == 'Analysis completed; ready for review'
+    assert progress['started_at'] is not None
     assert saved['title'] == 'A genuinely analyzed title'
+
+
+def test_analysis_progress_endpoint_exposes_each_video(app_client, tmp_path):
+    for filename in ('one.mp4', 'two.mp4'):
+        path = tmp_path / filename
+        path.write_bytes(b'video')
+        with connect() as db:
+            cur = db.execute("INSERT INTO videos(filename,stored_path,source,status) VALUES(?,?,?,?)",
+                             (filename, str(path), 'computer_upload', 'analysis_queued'))
+            video_id = cur.lastrowid
+            db.commit()
+        enqueue_analysis(video_id)
+    response = app_client.get('/api/analysis-progress')
+    assert response.status_code == 200
+    payload = response.json()
+    assert len(payload['items']) == 2
+    assert {item['filename'] for item in payload['items']} == {'one.mp4', 'two.mp4'}
+    assert all(item['status'] == 'queued' and item['progress'] == 0 for item in payload['items'])
 
 
 def test_publishing_queue_rejects_unapproved_and_schedules_approved(app_client, tmp_path):

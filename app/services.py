@@ -23,7 +23,8 @@ def _probe_duration(path):
     h, minute, sec = m.groups()
     return int(h)*3600 + int(minute)*60 + float(sec)
 
-def _extract_frames(path, max_frames=None):
+def _extract_frames(path, max_frames=None, progress_callback=None):
+    if progress_callback: progress_callback("extracting_frames", 2, "Reading video duration")
     ff = _ffmpeg(); duration = _probe_duration(path)
     max_frames = max(4, min(16, int(os.getenv('MAX_ANALYSIS_FRAMES', '10')))) if max_frames is None else max_frames
     if duration <= 0: raise AnalysisError("The uploaded video has no readable duration.")
@@ -37,6 +38,9 @@ def _extract_frames(path, max_frames=None):
             subprocess.run([ff, '-y', '-ss', str(stamp), '-i', str(path), '-frames:v', '1', '-vf', 'scale=768:-1', '-q:v', '5', out], capture_output=True, check=False)
             if Path(out).exists():
                 frames.append(base64.b64encode(Path(out).read_bytes()).decode('ascii'))
+            if progress_callback:
+                progress_callback("extracting_frames", 5 + int((i + 1) / len(points) * 30),
+                                  f"Extracting sampled frame {i + 1} of {len(points)}")
     if not frames: raise AnalysisError("Could not extract frames from this video. Check that FFmpeg can decode it.")
     return frames, duration, points
 
@@ -101,7 +105,7 @@ def _ollama_post(host, payload, stage):
         raise AnalysisError(f"Ollama {stage} returned an invalid JSON response.") from exc
 
 
-def _ollama_analyze(frames, transcript, filename, video_type, frame_times):
+def _ollama_analyze(frames, transcript, filename, video_type, frame_times, progress_callback=None):
     """Use Moondream for visual observations and a text model for metadata writing.
 
     Sending every base64 frame in one request is fragile (large payloads and some
@@ -115,7 +119,7 @@ def _ollama_analyze(frames, transcript, filename, video_type, frame_times):
     # A small, evenly distributed subset keeps CPU-only analysis practical.
     count=min(len(frames), 6)
     indexes=sorted({round(i*(len(frames)-1)/max(1,count-1)) for i in range(count)})
-    for index in indexes:
+    for frame_number, index in enumerate(indexes, start=1):
         stamp=frame_times[index] if index < len(frame_times) else 0
         payload={"model":vision_model,"stream":False,"messages":[{
             "role":"user",
@@ -128,11 +132,11 @@ def _ollama_analyze(frames, transcript, filename, video_type, frame_times):
         }]}
         result=_ollama_post(host,payload,f"vision ({vision_model}, frame {index+1})")
         observation=(result.get('message') or {}).get('content','').strip()
-        if not observation:
-            # Vision models can return an empty answer for individual frames.
-            # Keep analysing the remaining samples instead of failing the whole video.
-            continue
-        observations.append(f"Frame {int(stamp//60):02d}:{int(stamp%60):02d}: {observation}")
+        if observation:
+            observations.append(f"Frame {int(stamp//60):02d}:{int(stamp%60):02d}: {observation}")
+        if progress_callback:
+            progress_callback("analyzing_frames", 40 + int(frame_number / len(indexes) * 45),
+                              f"Analyzing sampled frame {frame_number} of {len(indexes)}")
 
     if not observations:
         raise AnalysisError(
@@ -140,6 +144,7 @@ def _ollama_analyze(frames, transcript, filename, video_type, frame_times):
             f"for any of the {len(indexes)} sampled frames. Check the model or retry analysis."
         )
 
+    if progress_callback: progress_callback("generating_metadata", 90, "Generating title and description")
     prompt=_prompt(transcript,filename,video_type,frame_times)
     prompt += "\\n\\nVISUAL OBSERVATIONS FROM THE ACTUAL VIDEO FRAMES:\\n" + "\\n".join(observations)
     result=_ollama_post(host,{
@@ -162,30 +167,34 @@ def _prompt(transcript, filename, video_type, frame_times):
     frame_labels=', '.join(f"{int(t//60):02d}:{int(t%60):02d}" for t in frame_times)
     return f"""You are an expert YouTube metadata strategist. Analyze the actual sampled video frames and transcript, not just the filename. Filename is only a weak clue: {filename!r}. Requested format: {kind}.\n\nSampled frame timestamps, in the same order as attached images: {frame_labels}.\nTranscript (may be empty):\n{transcript[:12000] or '[No transcript available; infer only what the frames visibly support.]'}\n\nCreate accurate, compelling metadata. Never invent names, events, claims, quotes, locations, or facts not supported by frames/transcript. If uncertain, be conservative. Make the title specific, curiosity-building, natural, not clickbait, and under 95 characters. Description should explain the actual content and include relevant search phrases naturally. Provide 5 distinct title options and choose one recommended title. Return ONLY JSON with keys: recommended_title, title_options (array of 5 strings), description, tags (array of 8-15 strings), hashtags (array of 3-5 strings), content_summary, key_moments (array of objects with timestamp and description; only when directly supported by a sampled frame, and use only one of the supplied sampled frame timestamps; do not invent interpolated timestamps). For Shorts keep concise and punchy; for long-form give a richer description. Do not add generic filler."""
 
-def analyze_video(path: str, filename: str, video_type: str):
+def analyze_video(path: str, filename: str, video_type: str, progress_callback=None):
     if not path or not Path(path).exists():
         raise AnalysisError("The video file is not available for content analysis.")
-    frames, duration, frame_times = _extract_frames(path)
+    frames, duration, frame_times = _extract_frames(path, progress_callback=progress_callback)
     api_key=os.getenv('OPENAI_API_KEY','').strip()
+    if progress_callback: progress_callback("transcribing_audio", 40, "Checking audio and preparing transcript")
     transcript=''
     if api_key:
         transcript=_transcribe_openai(path,api_key)
         try:
+            if progress_callback: progress_callback("analyzing_video", 55, "Analyzing video with OpenAI")
             data=_openai_analyze(frames,transcript,filename,video_type,frame_times)
+            if progress_callback: progress_callback("generating_metadata", 92, "Finalizing generated metadata")
             provider='OpenAI vision + audio' if transcript else 'OpenAI vision (no usable speech transcript)'
         except Exception as cloud_error:
             try:
-                data=_ollama_analyze(frames,transcript,filename,video_type,frame_times)
+                data=_ollama_analyze(frames,transcript,filename,video_type,frame_times,progress_callback)
                 provider='Local Ollama vision fallback (OpenAI request failed)'
             except Exception as local_error:
                 raise AnalysisError(f"Cloud analysis failed: {cloud_error}. Local Ollama fallback failed: {local_error}") from local_error
     else:
         transcript=_transcribe_local(path)
         try:
-            data=_ollama_analyze(frames,transcript,filename,video_type,frame_times)
+            data=_ollama_analyze(frames,transcript,filename,video_type,frame_times,progress_callback)
             provider='Local Ollama vision + local Whisper speech' if transcript else 'Local Ollama vision (no local speech transcript)'
         except Exception as exc:
             raise AnalysisError(f"Local video analysis failed: {exc}. Start Ollama and pull a vision model, or configure OPENAI_API_KEY in .env.") from exc
+    if progress_callback: progress_callback("finalizing", 97, "Saving analysis results")
     title=str(data.get('recommended_title') or '').strip()
     description=str(data.get('description') or '').strip()
     if not title or not description: raise AnalysisError("The AI model returned incomplete metadata. Try again or choose a stronger vision model.")
