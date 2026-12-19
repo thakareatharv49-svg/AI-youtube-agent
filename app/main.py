@@ -130,7 +130,8 @@ def disconnect_channel(channel_id:str):
     return RedirectResponse('/',status_code=303)
 
 @app.post('/upload')
-async def upload_video(files:list[UploadFile]=File(...),video_type:str=Form('unknown')):
+async def upload_video(files:list[UploadFile]=File(default=[]),file:UploadFile|None=File(default=None),video_type:str=Form('unknown')):
+    files = files or ([file] if file else [])
     if not files or len(files)>100: raise HTTPException(400,'Select between 1 and 100 videos per batch.')
     created=[]
     for file in files:
@@ -154,7 +155,7 @@ async def upload_video(files:list[UploadFile]=File(...),video_type:str=Form('unk
         except Exception:
             target.unlink(missing_ok=True); raise
     if not created: raise HTTPException(400,'No valid video files were selected.')
-    return RedirectResponse('/',status_code=303)
+    return RedirectResponse(f'/videos/{created[0]}',status_code=303)
 
 @app.post('/drive-import')
 def drive_import(file_id:str=Form(...),channel_id:str=Form(...),video_type:str=Form('unknown')):
@@ -172,7 +173,7 @@ def drive_import(file_id:str=Form(...),channel_id:str=Form(...),video_type:str=F
             vid=cur.lastrowid; db.commit()
         event(vid,'drive_imported','Downloaded from Google Drive; queued for analysis')
         enqueue_analysis(vid)
-        return RedirectResponse('/',status_code=303)
+        return RedirectResponse(f'/videos/{vid}',status_code=303)
     except Exception as exc:
         target.unlink(missing_ok=True); raise HTTPException(400,f'Drive import failed: {exc}')
 
