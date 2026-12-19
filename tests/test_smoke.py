@@ -2,6 +2,7 @@ import os
 import subprocess
 from pathlib import Path
 import pytest
+from contextlib import asynccontextmanager
 from fastapi.testclient import TestClient
 
 @pytest.fixture
@@ -12,11 +13,18 @@ def app_client(tmp_path, monkeypatch):
     main.STORAGE = tmp_path / 'videos'
     main.STORAGE.mkdir()
     main.init_db()
-    monkeypatch.setattr(main, 'analyze_video', lambda path, filename, video_type: {
+    @asynccontextmanager
+    async def no_background_worker(application):
+        yield
+    main.app.router.lifespan_context = no_background_worker
+    analysis_result = lambda path, filename, video_type: {
         'title': 'A genuinely analyzed title', 'description': 'A content-specific description.',
         'tags': ['demo', 'video'], 'summary': 'The sampled clip shows a test scene.',
         'title_options': ['Alternative one', 'Alternative two'], 'key_moments': [],
-        'provider': 'test model', 'duration': 5, 'transcript': ''})
+        'provider': 'test model', 'duration': 5, 'transcript': ''}
+    monkeypatch.setattr(main, 'analyze_video', analysis_result)
+    import app.queue_service as queue_service
+    monkeypatch.setattr(queue_service, 'analyze_video', analysis_result)
     with TestClient(main.app) as client:
         yield client
 
@@ -31,6 +39,8 @@ def test_upload_edit_approve_and_delete(app_client):
     response = app_client.post('/upload', files={'file': ('sample.mp4', b'test video bytes', 'video/mp4')}, data={'video_type': 'short'}, follow_redirects=False)
     assert response.status_code == 303
     detail_url = response.headers['location']
+    import app.queue_service as queue_service
+    queue_service.process_analysis_once()
     detail = app_client.get(detail_url)
     assert detail.status_code == 200
     assert 'A genuinely analyzed title' in detail.text
@@ -47,7 +57,9 @@ def test_upload_edit_approve_and_delete(app_client):
     assert tuple(stored) == (0, 1, 0)
     assert app_client.post(f'/videos/{video_id}/approve', follow_redirects=False).status_code == 303
     # Even approved metadata cannot publish without a connected/selected channel.
-    assert app_client.post(f'/videos/{video_id}/publish', follow_redirects=False).status_code == 400
+    from datetime import datetime, timedelta
+    future = (datetime.now() + timedelta(days=1)).isoformat(timespec='minutes')
+    assert app_client.post(f'/videos/{video_id}/publish', data={'scheduled_at': future}, follow_redirects=False).status_code == 400
     assert app_client.post(f'/videos/{video_id}/delete', follow_redirects=False).status_code == 303
 
 def test_google_oauth_requires_credentials(app_client, monkeypatch):
