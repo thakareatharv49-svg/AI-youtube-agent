@@ -57,7 +57,9 @@ def test_upload_edit_approve_and_delete(app_client):
     assert tuple(stored) == (0, 1, 0)
     assert app_client.post(f'/videos/{video_id}/approve', follow_redirects=False).status_code == 303
     # Even approved metadata cannot publish without a connected/selected channel.
-    assert app_client.post(f'/videos/{video_id}/publish', follow_redirects=False).status_code == 400
+    from datetime import datetime, timedelta
+    future = (datetime.now() + timedelta(days=1)).isoformat(timespec='minutes')
+    assert app_client.post(f'/videos/{video_id}/publish', data={'scheduled_at': future}, follow_redirects=False).status_code == 400
     assert app_client.post(f'/videos/{video_id}/delete', follow_redirects=False).status_code == 303
 
 def test_google_oauth_requires_credentials(app_client, monkeypatch):
