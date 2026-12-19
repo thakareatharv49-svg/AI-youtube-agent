@@ -383,7 +383,7 @@ def publish_now(video_id:int):
         event(video_id,'published',url)
     except Exception as exc:
         with connect() as db:
-            db.execute("UPDATE videos SET status='failed',error=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(str(exc),video_id))
+            db.execute("UPDATE videos SET status='failed',approved=0,error=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(str(exc),video_id))
             db.commit()
         event(video_id,'publish_failed',str(exc))
     return RedirectResponse(f'/videos/{video_id}',status_code=303)
