@@ -53,10 +53,13 @@ def test_analysis_queue_respects_pause_and_processes_item(app_client, tmp_path):
     assert saved['title'] == 'A genuinely analyzed title'
 
 
-def test_publishing_queue_rejects_unapproved_and_schedules_approved(app_client):
+def test_publishing_queue_rejects_unapproved_and_schedules_approved(app_client, tmp_path):
+    media = tmp_path / 'approved.mp4'
+    media.write_bytes(b'video')
     with connect() as db:
-        cur = db.execute("INSERT INTO videos(filename,source,title,description,approved,status) VALUES(?,?,?,?,?,?)",
-                         ('approved.mp4', 'computer_upload', 'Reviewed title', 'Reviewed description', 1, 'approved'))
+        db.execute("INSERT INTO channels(channel_id,channel_name,encrypted_credentials) VALUES(?,?,?)", ('UC-test','Test Channel','encrypted'))
+        cur = db.execute("INSERT INTO videos(filename,stored_path,source,title,description,approved,status,channel_id,made_for_kids,contains_synthetic_media,contains_paid_promotion) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                         ('approved.mp4', str(media), 'computer_upload', 'Reviewed title', 'Reviewed description', 1, 'approved','UC-test',0,0,0))
         approved_id = cur.lastrowid
         cur = db.execute("INSERT INTO videos(filename,source,title,description,approved,status) VALUES(?,?,?,?,?,?)",
                          ('unapproved.mp4', 'computer_upload', 'Pending title', 'Pending description', 0, 'awaiting_approval'))
