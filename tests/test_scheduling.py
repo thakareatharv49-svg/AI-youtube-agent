@@ -5,6 +5,7 @@ import pytest
 
 from app.database import connect
 from app.queue_service import process_publish_once, set_setting
+from app.time_utils import IST
 
 
 @pytest.fixture
@@ -59,7 +60,7 @@ def test_future_schedule_waits_until_due(scheduling_app, tmp_path, monkeypatch):
             return "should-not-publish-yet"
 
     monkeypatch.setattr(youtube, "YouTubePublisher", FakePublisher)
-    future = (datetime.now().astimezone() + timedelta(hours=2)).replace(tzinfo=None).isoformat(timespec="seconds")
+    future = (datetime.now(IST) + timedelta(hours=2)).replace(tzinfo=None).isoformat(timespec="seconds")
     _scheduled_video(tmp_path, future)
     set_setting("publishing_paused", "0")
 
@@ -77,7 +78,7 @@ def test_due_schedule_publishes_and_records_youtube_url(scheduling_app, tmp_path
             return "scheduled-youtube-id"
 
     monkeypatch.setattr(youtube, "YouTubePublisher", FakePublisher)
-    due = (datetime.now().astimezone() - timedelta(minutes=1)).replace(tzinfo=None).isoformat(timespec="seconds")
+    due = (datetime.now(IST) - timedelta(minutes=1)).replace(tzinfo=None).isoformat(timespec="seconds")
     video_id = _scheduled_video(tmp_path, due)
     set_setting("publishing_paused", "0")
 
