@@ -130,34 +130,31 @@ def disconnect_channel(channel_id:str):
     return RedirectResponse('/',status_code=303)
 
 @app.post('/upload')
-async def upload_video(file:UploadFile=File(...),video_type:str=Form('unknown')):
-    if not file.filename: raise HTTPException(400,'Missing filename')
-    suffix=Path(file.filename).suffix.lower()
-    if suffix not in {'.mp4','.mov','.m4v','.webm','.avi','.mkv'}: raise HTTPException(400,'Unsupported video format')
-    safe_name=Path(file.filename).name.replace('/','_').replace('\\','_')
-    target=STORAGE/f'{secrets.token_hex(8)}_{safe_name}'; size=0; record_created=False
-    try:
-        with target.open('wb') as out:
-            while chunk:=await file.read(1024*1024):
-                size+=len(chunk)
-                if size>MAX_MB*1024*1024: raise HTTPException(413,f'File exceeds {MAX_MB} MB limit')
-                out.write(chunk)
-        analysis=None; failure=''
-        try: analysis=analyze_video(str(target),safe_name,video_type)
-        except Exception as exc: failure=str(exc)
-        title=analysis['title'] if analysis else 'Analysis required — '+Path(safe_name).stem[:70]
-        description=analysis['description'] if analysis else ''
-        with connect() as db:
-            cur=db.execute('''INSERT INTO videos(filename,stored_path,source,video_type,title,description,status,analysis_summary,tags,error,title_options,key_moments) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
-                (safe_name,str(target),'computer_upload',video_type,title,description,'awaiting_approval' if analysis else 'analysis_failed',analysis['summary'] if analysis else '',', '.join(analysis['tags']) if analysis else '',failure or None,json.dumps(analysis.get('title_options',[])) if analysis else '[]',json.dumps(analysis.get('key_moments',[])) if analysis else '[]'))
-            vid=cur.lastrowid; db.commit(); record_created=True
-        event(vid,'uploaded',f'Computer upload; {size} bytes')
-        if analysis: event(vid,'video_analyzed',f"{analysis['provider']}; {len(analysis.get('title_options',[]))} title alternatives; {len(analysis.get('transcript',''))} transcript characters")
-        else: event(vid,'analysis_failed',failure)
-        return RedirectResponse(f'/videos/{vid}',status_code=303)
-    except Exception:
-        if not record_created: target.unlink(missing_ok=True)
-        raise
+async def upload_video(files:list[UploadFile]=File(...),video_type:str=Form('unknown')):
+    if not files or len(files)>100: raise HTTPException(400,'Select between 1 and 100 videos per batch.')
+    created=[]
+    for file in files:
+        if not file.filename: continue
+        suffix=Path(file.filename).suffix.lower()
+        if suffix not in {'.mp4','.mov','.m4v','.webm','.avi','.mkv'}: raise HTTPException(400,f'Unsupported video format: {file.filename}')
+        safe_name=Path(file.filename).name.replace('/','_').replace('\\\\','_')
+        target=STORAGE/f'{secrets.token_hex(8)}_{safe_name}'; size=0
+        try:
+            with target.open('wb') as out:
+                while chunk:=await file.read(1024*1024):
+                    size+=len(chunk)
+                    if size>MAX_MB*1024*1024: raise HTTPException(413,f'{file.filename} exceeds {MAX_MB} MB limit')
+                    out.write(chunk)
+            with connect() as db:
+                cur=db.execute("INSERT INTO videos(filename,stored_path,source,video_type,title,description,status) VALUES(?,?,?,?,?,?,?)",
+                    (safe_name,str(target),'computer_upload',video_type,'Analysis queued — '+Path(safe_name).stem[:70],'','analysis_queued'))
+                vid=cur.lastrowid; db.commit()
+            event(vid,'uploaded',f'Computer upload; {size} bytes')
+            enqueue_analysis(vid); created.append(vid)
+        except Exception:
+            target.unlink(missing_ok=True); raise
+    if not created: raise HTTPException(400,'No valid video files were selected.')
+    return RedirectResponse('/',status_code=303)
 
 @app.post('/drive-import')
 def drive_import(file_id:str=Form(...),channel_id:str=Form(...),video_type:str=Form('unknown')):
@@ -169,15 +166,15 @@ def drive_import(file_id:str=Form(...),channel_id:str=Form(...),video_type:str=F
     target=STORAGE/f'{secrets.token_hex(8)}_drive_video'
     try:
         metadata=download_drive_file(creds,file_id,target); filename=metadata['name']
-        analysis=analyze_video(str(target),filename,video_type)
         with connect() as db:
-            cur=db.execute('''INSERT INTO videos(filename,stored_path,source,drive_file_id,video_type,title,description,status,analysis_summary,tags,title_options,key_moments) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
-              (filename,str(target),'google_drive',file_id,video_type,analysis['title'],analysis['description'],'awaiting_approval',analysis['summary'],', '.join(analysis['tags']),json.dumps(analysis.get('title_options',[])),json.dumps(analysis.get('key_moments',[]))))
+            cur=db.execute("INSERT INTO videos(filename,stored_path,source,drive_file_id,video_type,title,description,status) VALUES(?,?,?,?,?,?,?,?)",
+                (filename,str(target),'google_drive',file_id,video_type,'Analysis queued — '+Path(filename).stem[:70],'','analysis_queued'))
             vid=cur.lastrowid; db.commit()
-        event(vid,'drive_imported','Downloaded from Google Drive and analyzed: '+analysis['provider'])
-        return RedirectResponse(f'/videos/{vid}',status_code=303)
+        event(vid,'drive_imported','Downloaded from Google Drive; queued for analysis')
+        enqueue_analysis(vid)
+        return RedirectResponse('/',status_code=303)
     except Exception as exc:
-        target.unlink(missing_ok=True); raise HTTPException(400,f'Drive import/analysis failed: {exc}')
+        target.unlink(missing_ok=True); raise HTTPException(400,f'Drive import failed: {exc}')
 
 @app.get('/videos/{video_id}',response_class=HTMLResponse)
 def video_detail(request:Request,video_id:int):
