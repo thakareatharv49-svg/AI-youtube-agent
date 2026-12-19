@@ -218,6 +218,17 @@ def resume_queue(queue_type:str):
     set_setting(queue_type+'_paused','0')
     return RedirectResponse('/',status_code=303)
 
+@app.post('/queue/analysis/{queue_id}/remove')
+def remove_analysis_queue(queue_id:int):
+    with connect() as db:
+        row=db.execute("SELECT video_id FROM analysis_queue WHERE id=? AND status IN ('queued','failed')",(queue_id,)).fetchone()
+        if not row: raise HTTPException(404,'Removable analysis item not found')
+        db.execute("DELETE FROM analysis_queue WHERE id=?",(queue_id,))
+        db.execute("UPDATE videos SET status='analysis_cancelled',error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",(row['video_id'],))
+        db.commit()
+    event(row['video_id'],'analysis_queue_removed','Removed from analysis queue')
+    return RedirectResponse('/',status_code=303)
+
 @app.post('/queue/analysis/{queue_id}/retry')
 def retry_analysis_queue(queue_id:int):
     with connect() as db:
@@ -273,13 +284,9 @@ def video_detail(request:Request,video_id:int):
 def reanalyze(video_id:int):
     v=get_video(video_id)
     if not v['stored_path'] or not Path(v['stored_path']).exists(): raise HTTPException(400,'Local video file is unavailable for analysis.')
-    try: a=analyze_video(v['stored_path'],v['filename'],v['video_type'])
-    except Exception as exc:
-        with connect() as db: db.execute("UPDATE videos SET status='analysis_failed',error=?,approved=0,updated_at=CURRENT_TIMESTAMP WHERE id=?",(str(exc),video_id)); db.commit()
-        event(video_id,'analysis_failed',str(exc)); return RedirectResponse(f'/videos/{video_id}',status_code=303)
-    with connect() as db:
-        db.execute("UPDATE videos SET title=?,description=?,analysis_summary=?,tags=?,title_options=?,key_moments=?,status='awaiting_approval',approved=0,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",(a['title'],a['description'],a['summary'],', '.join(a['tags']),json.dumps(a.get('title_options',[])),json.dumps(a.get('key_moments',[])),video_id)); db.commit()
-    event(video_id,'reanalyzed',a['provider']); return RedirectResponse(f'/videos/{video_id}',status_code=303)
+    enqueue_analysis(video_id)
+    event(video_id,'reanalyze_queued','Reanalysis added to persistent analysis queue')
+    return RedirectResponse(f'/videos/{video_id}',status_code=303)
 
 @app.post('/videos/{video_id}/metadata')
 def update_metadata(video_id:int,title:str=Form(...),description:str=Form(...),channel_id:str=Form(''),visibility:str=Form('private'),made_for_kids:str=Form(...),contains_synthetic_media:str=Form(...),contains_paid_promotion:str=Form(...)):
@@ -327,9 +334,11 @@ def publish(video_id:int):
 
 @app.post('/videos/{video_id}/retry')
 def retry(video_id:int):
-    get_video(video_id)
-    with connect() as db: db.execute("UPDATE videos SET status='awaiting_approval',approved=0,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",(video_id,)); db.commit()
-    event(video_id,'retry_requested','Returned to approval stage'); return RedirectResponse(f'/videos/{video_id}',status_code=303)
+    v=get_video(video_id)
+    if not v['stored_path'] or not Path(v['stored_path']).exists(): raise HTTPException(400,'Local video file is unavailable for analysis.')
+    enqueue_analysis(video_id)
+    event(video_id,'retry_requested','Returned to analysis queue')
+    return RedirectResponse(f'/videos/{video_id}',status_code=303)
 
 @app.post('/videos/{video_id}/delete')
 def delete_video(video_id:int):
