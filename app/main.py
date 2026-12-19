@@ -1,4 +1,4 @@
-import os, json, secrets
+import os, json, secrets, asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlencode
@@ -21,11 +21,26 @@ from app.services import analyze_video, AnalysisError
 from app.integrations.youtube import YouTubePublisher, SCOPES, fetch_channels
 from app.integrations.security import encrypt_credentials, decrypt_credentials
 from app.integrations.drive import download_drive_file
+from app.queue_service import enqueue_analysis, enqueue_publishing, process_analysis_once, process_publish_once, setting, set_setting
 
 @asynccontextmanager
 async def lifespan(application):
     init_db()
-    yield
+    async def queue_loop():
+        while True:
+            try:
+                did_work = await asyncio.to_thread(process_analysis_once)
+                did_work = await asyncio.to_thread(process_publish_once) or did_work
+            except Exception:
+                did_work = False
+            await asyncio.sleep(0.5 if did_work else 2)
+    worker = asyncio.create_task(queue_loop())
+    try:
+        yield
+    finally:
+        worker.cancel()
+        try: await worker
+        except asyncio.CancelledError: pass
 
 app=FastAPI(title=APP_NAME,lifespan=lifespan)
 secret_file=ROOT/'.session_secret'
@@ -68,7 +83,9 @@ def dashboard(request:Request,q:str='',status:str=''):
     with connect() as db:
         videos=[dict(r) for r in db.execute(sql,args).fetchall()]
         counts={'total':db.execute('SELECT COUNT(*) FROM videos').fetchone()[0], 'published':db.execute("SELECT COUNT(*) FROM videos WHERE status='published'").fetchone()[0], 'approval':db.execute("SELECT COUNT(*) FROM videos WHERE status='awaiting_approval'").fetchone()[0], 'failed':db.execute("SELECT COUNT(*) FROM videos WHERE status IN ('failed','analysis_failed')").fetchone()[0]}
-    return templates.TemplateResponse(request,'index.html',{'app_name':APP_NAME,'videos':videos,'counts':counts,'q':q,'selected_status':status,'channels':list_channels(),'oauth_ready':oauth_ready(),'ai_ready':bool(os.getenv('OPENAI_API_KEY') or os.getenv('OLLAMA_VISION_MODEL')),'ai_provider':'OpenAI + local fallback' if os.getenv('OPENAI_API_KEY') else 'Local Ollama' if os.getenv('OLLAMA_VISION_MODEL') else 'Not configured'})
+        analysis=[dict(r) for r in db.execute("SELECT q.*,v.filename,v.title FROM analysis_queue q JOIN videos v ON v.id=q.video_id ORDER BY q.position,q.id").fetchall()]
+        publishing=[dict(r) for r in db.execute("SELECT q.*,v.filename,v.title FROM publishing_queue q JOIN videos v ON v.id=q.video_id ORDER BY q.position,q.id").fetchall()]
+    return templates.TemplateResponse(request,'index.html',{'app_name':APP_NAME,'videos':videos,'counts':counts,'q':q,'selected_status':status,'channels':list_channels(),'oauth_ready':oauth_ready(),'ai_ready':bool(os.getenv('OPENAI_API_KEY') or os.getenv('OLLAMA_VISION_MODEL')),'ai_provider':'OpenAI + local fallback' if os.getenv('OPENAI_API_KEY') else 'Local Ollama' if os.getenv('OLLAMA_VISION_MODEL') else 'Not configured','analysis_queue':analysis,'publishing_queue':publishing,'analysis_paused':setting('analysis_paused')=='1','publishing_paused':setting('publishing_paused')=='1'})
 
 @app.get('/oauth/google/start')
 def google_start(request:Request):
