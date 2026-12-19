@@ -22,6 +22,7 @@ from app.integrations.youtube import YouTubePublisher, SCOPES, fetch_channels
 from app.integrations.security import encrypt_credentials, decrypt_credentials
 from app.integrations.drive import download_drive_file
 from app.queue_service import enqueue_analysis, enqueue_publishing, process_analysis_once, process_publish_once, setting, set_setting
+from app.time_utils import IST, parse_ist_datetime, to_ist_storage, now_ist_storage
 
 @asynccontextmanager
 async def lifespan(application):
@@ -208,12 +209,10 @@ def bulk_approve(video_ids:list[int]=Form(...)):
 def queue_publish(video_ids:list[int]=Form(...),scheduled_at:str=Form(...)):
     if len(video_ids)>100: raise HTTPException(400,'Bulk scheduling is limited to 100 videos.')
     try:
-        from datetime import datetime
-        scheduled=datetime.fromisoformat(scheduled_at)
-        if scheduled.tzinfo: scheduled=scheduled.astimezone().replace(tzinfo=None)
-        if scheduled <= datetime.now(): raise HTTPException(400,'Choose a future publishing date and time.')
-        stamp=scheduled.isoformat(timespec='seconds')
-    except ValueError: raise HTTPException(400,'Enter a valid publishing date and time.')
+        scheduled=parse_ist_datetime(scheduled_at)
+        if scheduled <= datetime.now(IST): raise HTTPException(400,'Choose a future date and time in IST.')
+        stamp=to_ist_storage(scheduled)
+    except (ValueError, TypeError): raise HTTPException(400,'Please select a valid publishing date and time (IST).')
     accepted=enqueue_publishing(list(dict.fromkeys(video_ids)),stamp)
     if not accepted: raise HTTPException(400,'No eligible approved videos selected. Review and approve videos first.')
     return RedirectResponse('/',status_code=303)
@@ -257,7 +256,7 @@ def retry_publish_queue(queue_id:int):
     with connect() as db:
         row=db.execute("SELECT video_id FROM publishing_queue WHERE id=? AND status='failed'",(queue_id,)).fetchone()
         if not row: raise HTTPException(404,'Failed publishing item not found')
-        db.execute("UPDATE publishing_queue SET status='scheduled',error=NULL,scheduled_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",(queue_id,))
+        db.execute("UPDATE publishing_queue SET status='scheduled',error=NULL,scheduled_at=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(now_ist_storage(),queue_id))
         db.execute("UPDATE videos SET status='approved',error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND approved=1",(row['video_id'],)); db.commit()
     event(row['video_id'],'publishing_retry_requested','Returned to publishing queue')
     return RedirectResponse('/',status_code=303)
@@ -332,12 +331,10 @@ def publish(video_id:int,scheduled_at:str=Form(...)):
     video=get_video(video_id)
     if not video['approved']: raise HTTPException(400,'Customer approval is required before scheduling')
     try:
-        from datetime import datetime
-        scheduled=datetime.fromisoformat(scheduled_at)
-        if scheduled.tzinfo: scheduled=scheduled.astimezone().replace(tzinfo=None)
-        if scheduled <= datetime.now(): raise HTTPException(400,'Choose a future publishing date and time.')
-        stamp=scheduled.isoformat(timespec='seconds')
-    except ValueError: raise HTTPException(400,'Enter a valid publishing date and time.')
+        scheduled=parse_ist_datetime(scheduled_at)
+        if scheduled <= datetime.now(IST): raise HTTPException(400,'Choose a future date and time in IST.')
+        stamp=to_ist_storage(scheduled)
+    except (ValueError, TypeError): raise HTTPException(400,'Please select a valid publishing date and time (IST).')
     accepted=enqueue_publishing([video_id],stamp)
     if not accepted: raise HTTPException(400,'Select a connected channel and complete all required disclosures before scheduling.')
     return RedirectResponse(f'/videos/{video_id}',status_code=303)
