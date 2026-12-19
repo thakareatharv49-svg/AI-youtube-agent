@@ -138,7 +138,7 @@ async def upload_video(files:list[UploadFile]=File(default=[]),file:UploadFile|N
         if not file.filename: continue
         suffix=Path(file.filename).suffix.lower()
         if suffix not in {'.mp4','.mov','.m4v','.webm','.avi','.mkv'}: raise HTTPException(400,f'Unsupported video format: {file.filename}')
-        safe_name=Path(file.filename).name.replace('/','_').replace('\\\\','_')
+        safe_name=Path(file.filename).name.replace('/','_').replace(chr(92),'_')
         target=STORAGE/f'{secrets.token_hex(8)}_{safe_name}'; size=0
         try:
             with target.open('wb') as out:
