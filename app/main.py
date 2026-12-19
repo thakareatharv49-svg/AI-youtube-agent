@@ -200,6 +200,7 @@ def queue_publish(video_ids:list[int]=Form(...),scheduled_at:str=Form(...)):
         from datetime import datetime
         scheduled=datetime.fromisoformat(scheduled_at)
         if scheduled.tzinfo: scheduled=scheduled.astimezone().replace(tzinfo=None)
+        if scheduled <= datetime.now(): raise HTTPException(400,'Choose a future publishing date and time.')
         stamp=scheduled.isoformat(timespec='seconds')
     except ValueError: raise HTTPException(400,'Enter a valid publishing date and time.')
     accepted=enqueue_publishing(list(dict.fromkeys(video_ids)),stamp)
