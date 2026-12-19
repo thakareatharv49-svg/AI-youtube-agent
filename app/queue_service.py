@@ -23,8 +23,8 @@ def set_setting(key, value):
 def enqueue_analysis(video_id):
     with connect() as db:
         position = db.execute("SELECT COALESCE(MAX(position),0)+1 FROM analysis_queue").fetchone()[0]
-        db.execute("""INSERT INTO analysis_queue(video_id,status,position) VALUES(?,'queued',?)
-        ON CONFLICT(video_id) DO UPDATE SET status='queued',error=NULL,updated_at=CURRENT_TIMESTAMP""", (video_id, position))
+        db.execute("""INSERT INTO analysis_queue(video_id,status,position,stage,progress,progress_message,started_at) VALUES(?,'queued',?,'queued',0,'Waiting for analysis worker',NULL)
+        ON CONFLICT(video_id) DO UPDATE SET status='queued',stage='queued',progress=0,progress_message='Waiting for analysis worker',started_at=NULL,error=NULL,updated_at=CURRENT_TIMESTAMP""", (video_id, position))
         db.execute("UPDATE videos SET status='analysis_queued',error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?", (video_id,))
         db.commit()
     event(video_id, "analysis_queued", "Added to persistent analysis queue")
@@ -40,20 +40,31 @@ def process_analysis_once():
         if not row:
             return False
         item = dict(row)
-        changed = db.execute("""UPDATE analysis_queue SET status='processing',attempts=attempts+1,
+        changed = db.execute("""UPDATE analysis_queue SET status='processing',stage='starting',progress=1,
+            progress_message='Starting video analysis',started_at=CURRENT_TIMESTAMP,attempts=attempts+1,
             updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='queued'""", (item["queue_id"],)).rowcount
         if not changed:
             return False
         db.execute("UPDATE videos SET status='analyzing',updated_at=CURRENT_TIMESTAMP WHERE id=?", (item["video_id"],))
         db.commit()
+    def report_progress(stage, progress, message):
+        safe_progress = max(0, min(99, int(progress))) if progress is not None else None
+        with connect() as progress_db:
+            progress_db.execute("""UPDATE analysis_queue SET stage=?,progress=?,progress_message=?,
+                updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='processing'""",
+                (stage, safe_progress, str(message)[:240], item["queue_id"]))
+            progress_db.commit()
+
     try:
-        result = analyze_video(item["stored_path"], item["filename"], item.get("video_type") or "unknown")
+        result = analyze_video(item["stored_path"], item["filename"], item.get("video_type") or "unknown",
+                               progress_callback=report_progress)
         with connect() as db:
             db.execute("""UPDATE videos SET title=?,description=?,analysis_summary=?,tags=?,title_options=?,
                 key_moments=?,status='awaiting_approval',approved=0,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?""",
                 (result["title"], result["description"], result["summary"], ", ".join(result["tags"]),
                  json.dumps(result.get("title_options", [])), json.dumps(result.get("key_moments", [])), item["video_id"]))
-            db.execute("""UPDATE analysis_queue SET status='completed',error=NULL,updated_at=CURRENT_TIMESTAMP
+            db.execute("""UPDATE analysis_queue SET status='completed',stage='completed',progress=100,
+                progress_message='Analysis completed; ready for review',error=NULL,updated_at=CURRENT_TIMESTAMP
                 WHERE id=?""", (item["queue_id"],))
             db.commit()
         event(item["video_id"], "video_analyzed", f"{result.get('provider','AI')}; completed by analysis queue")
@@ -61,7 +72,8 @@ def process_analysis_once():
         with connect() as db:
             db.execute("UPDATE videos SET status='analysis_failed',error=?,approved=0,updated_at=CURRENT_TIMESTAMP WHERE id=?",
                        (str(exc), item["video_id"]))
-            db.execute("UPDATE analysis_queue SET status='failed',error=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+            db.execute("""UPDATE analysis_queue SET status='failed',stage='failed',progress=NULL,
+                progress_message='Analysis failed',error=?,updated_at=CURRENT_TIMESTAMP WHERE id=?""",
                        (str(exc), item["queue_id"]))
             db.commit()
         event(item["video_id"], "analysis_failed", str(exc))

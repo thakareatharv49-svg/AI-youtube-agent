@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlencode
 from fastapi import FastAPI, Request, UploadFile, File, Form, HTTPException
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
@@ -86,6 +86,17 @@ def dashboard(request:Request,q:str='',status:str=''):
         analysis=[dict(r) for r in db.execute("SELECT q.*,v.filename,v.title FROM analysis_queue q JOIN videos v ON v.id=q.video_id ORDER BY q.position,q.id").fetchall()]
         publishing=[dict(r) for r in db.execute("SELECT q.*,v.filename,v.title FROM publishing_queue q JOIN videos v ON v.id=q.video_id ORDER BY q.position,q.id").fetchall()]
     return templates.TemplateResponse(request,'index.html',{'app_name':APP_NAME,'videos':videos,'counts':counts,'q':q,'selected_status':status,'channels':list_channels(),'oauth_ready':oauth_ready(),'ai_ready':bool(os.getenv('OPENAI_API_KEY') or os.getenv('OLLAMA_VISION_MODEL')),'ai_provider':'OpenAI + local fallback' if os.getenv('OPENAI_API_KEY') else 'Local Ollama' if os.getenv('OLLAMA_VISION_MODEL') else 'Not configured','analysis_queue':analysis,'publishing_queue':publishing,'analysis_paused':setting('analysis_paused')=='1','publishing_paused':setting('publishing_paused')=='1'})
+
+@app.get('/api/analysis-progress')
+def analysis_progress():
+    with connect() as db:
+        rows = db.execute("""SELECT q.id,q.video_id,q.status,q.stage,q.progress,q.progress_message,
+            q.attempts,q.started_at,q.updated_at,q.error,v.filename,v.title
+            FROM analysis_queue q JOIN videos v ON v.id=q.video_id
+            ORDER BY q.position,q.id""").fetchall()
+    return JSONResponse({'items': [dict(row) for row in rows],
+                         'paused': setting('analysis_paused') == '1'})
+
 
 @app.get('/oauth/google/start')
 def google_start(request:Request):
@@ -235,7 +246,8 @@ def retry_analysis_queue(queue_id:int):
     with connect() as db:
         row=db.execute("SELECT video_id FROM analysis_queue WHERE id=? AND status='failed'",(queue_id,)).fetchone()
         if not row: raise HTTPException(404,'Failed analysis item not found')
-        db.execute("UPDATE analysis_queue SET status='queued',error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",(queue_id,))
+        db.execute("""UPDATE analysis_queue SET status='queued',stage='queued',progress=0,
+            progress_message='Waiting for analysis worker',started_at=NULL,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?""",(queue_id,))
         db.execute("UPDATE videos SET status='analysis_queued',error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",(row['video_id'],)); db.commit()
     event(row['video_id'],'analysis_retry_requested','Returned to analysis queue')
     return RedirectResponse('/',status_code=303)
