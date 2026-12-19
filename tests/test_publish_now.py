@@ -1,3 +1,28 @@
+import pytest
+from contextlib import asynccontextmanager
+from fastapi.testclient import TestClient
+from app.database import connect
+
+
+@pytest.fixture
+def app_client(tmp_path,monkeypatch):
+    import app.main as main
+    import app.database as database
+    import app.queue_service as queue_service
+    database.DB_PATH=tmp_path/'publish-now-test.db'
+    main.STORAGE=tmp_path/'videos'
+    main.STORAGE.mkdir()
+    main.init_db()
+    @asynccontextmanager
+    async def no_background_worker(application):
+        yield
+    main.app.router.lifespan_context=no_background_worker
+    queue_service.set_setting('analysis_paused','1')
+    queue_service.set_setting('publishing_paused','1')
+    with TestClient(main.app) as client:
+        yield client
+
+
 from app.database import connect
 
 
