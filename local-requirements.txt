@@ -1,0 +1,2 @@
+# Optional local speech transcription. Install only if you want offline audio analysis.
+faster-whisper>=1.0

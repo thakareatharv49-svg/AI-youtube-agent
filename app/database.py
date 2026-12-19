@@ -1,0 +1,42 @@
+import os, sqlite3
+from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv()
+ROOT = Path(__file__).resolve().parents[1]
+DB_PATH = Path(os.getenv("DATABASE_PATH", str(ROOT / "data/app.db")))
+if not DB_PATH.is_absolute(): DB_PATH = ROOT / DB_PATH
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+def connect():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+def init_db():
+    with connect() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS videos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT NOT NULL, stored_path TEXT,
+            source TEXT NOT NULL DEFAULT 'upload', drive_file_id TEXT, channel_name TEXT,
+            channel_id TEXT, video_type TEXT DEFAULT 'unknown', title TEXT DEFAULT '',
+            description TEXT DEFAULT '', approved INTEGER DEFAULT 0, visibility TEXT DEFAULT 'private',
+            status TEXT DEFAULT 'draft', youtube_video_id TEXT, youtube_url TEXT, error TEXT,
+            analysis_summary TEXT DEFAULT '', tags TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, video_id INTEGER NOT NULL,
+            event TEXT NOT NULL, details TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS channels (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, channel_id TEXT UNIQUE NOT NULL,
+            channel_name TEXT NOT NULL, thumbnail_url TEXT DEFAULT '', encrypted_credentials TEXT NOT NULL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+        existing = {r[1] for r in db.execute("PRAGMA table_info(videos)").fetchall()}
+        for name, definition in [("analysis_summary", "TEXT DEFAULT ''"), ("tags", "TEXT DEFAULT ''"), ("title_options", "TEXT DEFAULT '[]'"), ("key_moments", "TEXT DEFAULT '[]'"), ("made_for_kids", "INTEGER DEFAULT NULL"), ("contains_synthetic_media", "INTEGER DEFAULT NULL"), ("contains_paid_promotion", "INTEGER DEFAULT NULL")]:
+            if name not in existing: db.execute(f"ALTER TABLE videos ADD COLUMN {name} {definition}")
+        db.commit()
+
+def event(video_id, name, details=""):
+    with connect() as db:
+        db.execute("INSERT INTO events(video_id,event,details) VALUES(?,?,?)", (video_id, name, details))
+        db.commit()

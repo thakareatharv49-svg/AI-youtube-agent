@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ app_name if app_name else "AI YouTube Publisher" }}</title>
+<link rel="stylesheet" href="/static/style.css"></head>
+<body><aside class="sidebar"><div class="brand">▶ <span>YT Publisher</span></div>
+<nav><a href="/">▦ Dashboard</a><a href="/#upload">＋ Upload video</a><a href="/#library">▤ Video library</a><a href="/#channels">▶ YouTube channels</a></nav>
+<div class="side-note">Focused AI publishing<br><small>Titles · Descriptions · YouTube</small></div></aside>
+<main class="main">{% block content %}{% endblock %}</main></body></html>
