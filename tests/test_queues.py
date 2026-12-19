@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from app.database import connect
 from app.queue_service import enqueue_analysis, enqueue_publishing, set_setting, process_analysis_once
 import pytest
+from contextlib import asynccontextmanager
 from fastapi.testclient import TestClient
 
 
@@ -14,6 +15,10 @@ def app_client(tmp_path, monkeypatch):
     main.STORAGE = tmp_path / 'videos'
     main.STORAGE.mkdir()
     main.init_db()
+    @asynccontextmanager
+    async def no_background_worker(application):
+        yield
+    main.app.router.lifespan_context = no_background_worker
     set_setting('analysis_paused', '1')
     set_setting('publishing_paused', '1')
     analysis_result = lambda path, filename, video_type: {
