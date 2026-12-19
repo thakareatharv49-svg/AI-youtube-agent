@@ -99,7 +99,7 @@ def process_publish_once():
     with connect() as db:
         row = db.execute("""SELECT q.id AS queue_id,q.video_id,v.* FROM publishing_queue q
             JOIN videos v ON v.id=q.video_id WHERE q.status='scheduled' AND q.scheduled_at<=?
-            ORDER BY q.scheduled_at,q.position,q.id LIMIT 1""", (now,)).fetchone()
+            ORDER BY q.position,q.scheduled_at,q.id LIMIT 1""", (now,)).fetchone()
         if not row:
             return False
         item = dict(row)
@@ -113,7 +113,6 @@ def process_publish_once():
         db.commit()
     try:
         from app.integrations.youtube import YouTubePublisher
-        from app.integrations.security import decrypt_credentials
         if not item.get("channel_id"):
             raise RuntimeError("Select a connected YouTube channel before scheduling.")
         with connect() as db:
