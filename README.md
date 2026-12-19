@@ -113,5 +113,7 @@ This is a single-user local application, not yet a multi-tenant hosted SaaS. Bef
 - `Configure GOOGLE_CLIENT_ID...`: complete the OAuth setup above.
 - `Could not connect to Ollama`: ensure `ollama serve` is running and the configured vision model is pulled.
 - `Video analysis needs FFmpeg`: reinstall requirements; `imageio-ffmpeg` supplies an FFmpeg binary.
-- `Analysis failed`: open the video record to see the provider error, correct the configuration, then retry from the analysis queue or video record.\n- Queue paused: use the Resume control on the corresponding queue panel.\n- Scheduled videos are not publishing: confirm the publishing queue is resumed, the scheduled time has arrived, the video remains approved, and its selected channel is connected.
+- `Analysis failed`: open the video record to see the provider error, correct the configuration, then retry from the analysis queue or video record.
+- Queue paused: use the Resume control on the corresponding queue panel.
+- Scheduled videos are not publishing: confirm the publishing queue is resumed, the scheduled time has arrived, the video remains approved, and its selected channel is connected.
 - Google OAuth redirect mismatch: the redirect URI in Google Cloud must exactly match `GOOGLE_REDIRECT_URI`.
