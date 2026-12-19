@@ -342,6 +342,52 @@ def publish(video_id:int,scheduled_at:str=Form(...)):
     if not accepted: raise HTTPException(400,'Select a connected channel and complete all required disclosures before scheduling.')
     return RedirectResponse(f'/videos/{video_id}',status_code=303)
 
+
+@app.post('/videos/{video_id}/publish-now')
+def publish_now(video_id:int):
+    from app.integrations.youtube import YouTubePublisher
+    video=get_video(video_id)
+    if not video.get('approved') or video.get('status')!='approved':
+        raise HTTPException(400,'Review and explicitly approve this video before publishing.')
+    if any(video.get(key) is None for key in ('made_for_kids','contains_synthetic_media','contains_paid_promotion')):
+        raise HTTPException(400,'Complete all required YouTube disclosures before publishing.')
+    if not video.get('channel_id'):
+        raise HTTPException(400,'Select a connected YouTube channel before publishing.')
+    if not video.get('stored_path') or not Path(video['stored_path']).is_file():
+        raise HTTPException(400,'The local video file is unavailable.')
+    with connect() as db:
+        channel=db.execute('SELECT * FROM channels WHERE channel_id=?',(video['channel_id'],)).fetchone()
+        if not channel:
+            raise HTTPException(400,'The selected YouTube channel is no longer connected.')
+        queued=db.execute("SELECT 1 FROM publishing_queue WHERE video_id=? AND status IN ('scheduled','processing')",(video_id,)).fetchone()
+        if queued:
+            raise HTTPException(409,'This video is already in the publishing queue. Remove it from the queue before publishing now.')
+        claimed=db.execute("UPDATE videos SET status='publishing',error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND approved=1 AND status='approved'",(video_id,)).rowcount
+        if not claimed:
+            raise HTTPException(409,'This video is no longer eligible for immediate publishing.')
+        db.commit()
+    event(video_id,'publish_now_started','User explicitly chose Publish now')
+    try:
+        youtube_id=YouTubePublisher().publish(
+            file_path=video['stored_path'],title=video['title'],description=video['description'],
+            channel_id=video['channel_id'],visibility=video['visibility'],
+            credentials_blob=channel['encrypted_credentials'],
+            tags=[x.strip() for x in (video.get('tags') or '').split(',') if x.strip()],
+            made_for_kids=bool(video['made_for_kids']),
+            contains_synthetic_media=bool(video['contains_synthetic_media']),
+            contains_paid_promotion=bool(video['contains_paid_promotion']))
+        url='https://www.youtube.com/watch?v='+youtube_id
+        with connect() as db:
+            db.execute("UPDATE videos SET status='published',youtube_video_id=?,youtube_url=?,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",(youtube_id,url,video_id))
+            db.commit()
+        event(video_id,'published',url)
+    except Exception as exc:
+        with connect() as db:
+            db.execute("UPDATE videos SET status='failed',error=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(str(exc),video_id))
+            db.commit()
+        event(video_id,'publish_failed',str(exc))
+    return RedirectResponse(f'/videos/{video_id}',status_code=303)
+
 @app.post('/videos/{video_id}/retry')
 def retry(video_id:int):
     v=get_video(video_id)
