@@ -54,6 +54,8 @@ def init_db():
         db.execute("INSERT OR IGNORE INTO queue_settings(key,value) VALUES('publishing_paused','0')")
         db.execute("CREATE INDEX IF NOT EXISTS idx_analysis_queue_status_position ON analysis_queue(status,position,id)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_publishing_queue_status_schedule ON publishing_queue(status,scheduled_at,position,id)")
+        db.execute("UPDATE analysis_queue SET status='queued',updated_at=CURRENT_TIMESTAMP WHERE status='processing'")
+        db.execute("UPDATE publishing_queue SET status='scheduled',updated_at=CURRENT_TIMESTAMP WHERE status='processing'")
         db.commit()
 
 def event(video_id, name, details=""):
