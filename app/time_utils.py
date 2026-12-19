@@ -1,12 +1,13 @@
 """Timezone helpers for all publishing schedules.
 
 The UI accepts wall-clock values as Indian Standard Time. SQLite stores
-timezone-naive ISO strings whose documented meaning is always Asia/Kolkata.
+timezone-naive ISO strings whose documented meaning is always UTC+05:30.
+A fixed offset is correct for India (which does not observe daylight saving)
+and avoids requiring an IANA timezone database on Windows.
 """
-from datetime import datetime
-from zoneinfo import ZoneInfo
+from datetime import datetime, timedelta, timezone
 
-IST = ZoneInfo("Asia/Kolkata")
+IST = timezone(timedelta(hours=5, minutes=30), name="IST")
 
 
 def parse_ist_datetime(value: str) -> datetime:
