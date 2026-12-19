@@ -10,9 +10,18 @@
 <div class="actions"><form action="/videos/{{video.id}}/approve" method="post"><button class="button success" {% if video.approved %}disabled{% endif %}>✓ Approve publishing details</button></form>
 {% if video.approved and video.status=='approved' and channels %}
 <form action="/videos/{{video.id}}/publish-now" method="post" onsubmit="return confirm('Publish this approved video to YouTube immediately? This action cannot be undone.')"><button class="button danger">Publish now</button></form>
-<form action="/videos/{{video.id}}/publish" method="post" class="stack"><label>Schedule publishing date and time<input type="datetime-local" name="scheduled_at" required></label><button class="button">Add to publishing queue</button></form>
+<form action="/videos/{{video.id}}/publish" method="post" class="stack"><label>Schedule publishing date and time (IST — India Standard Time, UTC+05:30)<input class="ist-schedule-input" type="datetime-local" name="scheduled_at" step="60" required></label><button class="button">Add to publishing queue</button></form>
 {% else %}<p class="muted">Save your details, complete disclosures, approve this video, and connect a YouTube channel to enable publishing.</p>{% endif %}
 <form action="/videos/{{video.id}}/retry" method="post"><button class="button secondary">Reset for review</button></form></div>{% if video.youtube_url %}<p><a href="{{video.youtube_url}}" target="_blank" rel="noopener">Open published video ↗</a></p>{% endif %}</section>
 <aside class="panel"><h2>Record details</h2><dl><dt>Source</dt><dd>{{video.source}}</dd><dt>Drive file ID</dt><dd>{{video.drive_file_id or '—'}}</dd><dt>Video type</dt><dd>{{video.video_type}}</dd><dt>Approved</dt><dd>{{'Yes' if video.approved else 'No'}}</dd><dt>Created</dt><dd>{{video.created_at}}</dd><dt>Updated</dt><dd>{{video.updated_at}}</dd><dt>YouTube ID</dt><dd>{{video.youtube_video_id or '—'}}</dd></dl><form action="/videos/{{video.id}}/delete" method="post" onsubmit="return confirm('Delete this video record and locally stored file?')"><button class="button danger">Delete video and record</button></form></aside></div>
 <section class="panel"><h2>Activity history</h2>{% for e in history %}<div class="event"><b>{{e.event.replace('_',' ').title()}}</b><small>{{e.created_at}}</small><p>{{e.details}}</p></div>{% else %}<p class="muted">No history yet.</p>{% endfor %}</section>
+<script>
+(() => {
+  // datetime-local has no timezone; define its wall-clock values as Asia/Kolkata.
+  const formatter = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const parts = Object.fromEntries(formatter.formatToParts(new Date()).map(part => [part.type, part.value]));
+  const minIST = parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute;
+  document.querySelectorAll('.ist-schedule-input').forEach(input => { input.min = minIST; input.step = '60'; });
+})();
+</script>
 {% endblock %}
