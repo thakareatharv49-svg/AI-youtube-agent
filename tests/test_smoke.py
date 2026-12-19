@@ -12,11 +12,14 @@ def app_client(tmp_path, monkeypatch):
     main.STORAGE = tmp_path / 'videos'
     main.STORAGE.mkdir()
     main.init_db()
-    monkeypatch.setattr(main, 'analyze_video', lambda path, filename, video_type: {
+    analysis_result = lambda path, filename, video_type: {
         'title': 'A genuinely analyzed title', 'description': 'A content-specific description.',
         'tags': ['demo', 'video'], 'summary': 'The sampled clip shows a test scene.',
         'title_options': ['Alternative one', 'Alternative two'], 'key_moments': [],
-        'provider': 'test model', 'duration': 5, 'transcript': ''})
+        'provider': 'test model', 'duration': 5, 'transcript': ''}
+    monkeypatch.setattr(main, 'analyze_video', analysis_result)
+    import app.queue_service as queue_service
+    monkeypatch.setattr(queue_service, 'analyze_video', analysis_result)
     with TestClient(main.app) as client:
         yield client
 
@@ -31,6 +34,8 @@ def test_upload_edit_approve_and_delete(app_client):
     response = app_client.post('/upload', files={'file': ('sample.mp4', b'test video bytes', 'video/mp4')}, data={'video_type': 'short'}, follow_redirects=False)
     assert response.status_code == 303
     detail_url = response.headers['location']
+    import app.queue_service as queue_service
+    queue_service.process_analysis_once()
     detail = app_client.get(detail_url)
     assert detail.status_code == 200
     assert 'A genuinely analyzed title' in detail.text
