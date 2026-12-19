@@ -2,6 +2,7 @@ import os
 import subprocess
 from pathlib import Path
 import pytest
+from contextlib import asynccontextmanager
 from fastapi.testclient import TestClient
 
 @pytest.fixture
@@ -12,6 +13,10 @@ def app_client(tmp_path, monkeypatch):
     main.STORAGE = tmp_path / 'videos'
     main.STORAGE.mkdir()
     main.init_db()
+    @asynccontextmanager
+    async def no_background_worker(application):
+        yield
+    main.app.router.lifespan_context = no_background_worker
     analysis_result = lambda path, filename, video_type: {
         'title': 'A genuinely analyzed title', 'description': 'A content-specific description.',
         'tags': ['demo', 'video'], 'summary': 'The sampled clip shows a test scene.',
