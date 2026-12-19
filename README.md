@@ -101,7 +101,7 @@ The first analysis may be slow while the model loads. Use a vision-capable model
 4. Edit title and description if needed.
 5. Choose the connected channel and Public / Unlisted / Private visibility.
 6. Save, then explicitly approve title and description.
-7. Publish. The app uses resumable upload and records the returned YouTube video ID and URL. Failures are recorded instead of reported as success.
+7. Choose **Publish now** for an immediate upload, or choose a future date/time and **Add to publishing queue**. Both paths require explicit approval and use resumable upload; the app records the returned YouTube video ID and URL. Failures are recorded instead of reported as success.
 
 ## Important limitations before public SaaS launch
 

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from app.database import connect, event
 from app.services import analyze_video
+from app.time_utils import now_ist_storage
 
 
 def setting(key, default="0"):
@@ -107,7 +108,7 @@ def enqueue_publishing(video_ids, scheduled_at):
 def process_publish_once():
     if setting("publishing_paused") == "1":
         return False
-    now = datetime.now().astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
+    now = now_ist_storage()
     with connect() as db:
         row = db.execute("""SELECT q.id AS queue_id,q.video_id,v.* FROM publishing_queue q
             JOIN videos v ON v.id=q.video_id WHERE q.status='scheduled' AND q.scheduled_at<=?

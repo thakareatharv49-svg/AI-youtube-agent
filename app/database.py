@@ -61,6 +61,7 @@ def init_db():
         db.execute("UPDATE analysis_queue SET status='queued',stage='queued',progress=0,progress_message='Waiting for analysis worker',started_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE status='processing'")
         db.execute("UPDATE publishing_queue SET status='failed',error='Worker interrupted during publishing; verify the YouTube channel before retrying to avoid duplicate uploads.',updated_at=CURRENT_TIMESTAMP WHERE status='processing'")
         db.execute("UPDATE videos SET status='failed',error='Publishing was interrupted. Check YouTube Studio before retrying.',updated_at=CURRENT_TIMESTAMP WHERE id IN (SELECT video_id FROM publishing_queue WHERE status='failed' AND error LIKE 'Worker interrupted during publishing%')")
+        db.execute("UPDATE videos SET status='failed',approved=0,error='Immediate publishing was interrupted. Verify YouTube Studio before approving and trying again.',updated_at=CURRENT_TIMESTAMP WHERE status='publishing'")
         db.commit()
 
 def event(video_id, name, details=""):
