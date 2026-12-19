@@ -55,7 +55,8 @@ def init_db():
         db.execute("CREATE INDEX IF NOT EXISTS idx_analysis_queue_status_position ON analysis_queue(status,position,id)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_publishing_queue_status_schedule ON publishing_queue(status,scheduled_at,position,id)")
         db.execute("UPDATE analysis_queue SET status='queued',updated_at=CURRENT_TIMESTAMP WHERE status='processing'")
-        db.execute("UPDATE publishing_queue SET status='scheduled',updated_at=CURRENT_TIMESTAMP WHERE status='processing'")
+        db.execute("UPDATE publishing_queue SET status='failed',error='Worker interrupted during publishing; verify the YouTube channel before retrying to avoid duplicate uploads.',updated_at=CURRENT_TIMESTAMP WHERE status='processing'")
+        db.execute("UPDATE videos SET status='failed',error='Publishing was interrupted. Check YouTube Studio before retrying.',updated_at=CURRENT_TIMESTAMP WHERE id IN (SELECT video_id FROM publishing_queue WHERE status='failed' AND error LIKE 'Worker interrupted during publishing%')")
         db.commit()
 
 def event(video_id, name, details=""):
