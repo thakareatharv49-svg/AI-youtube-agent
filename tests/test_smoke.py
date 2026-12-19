@@ -173,9 +173,13 @@ def test_ollama_uses_single_image_requests_then_text_model(monkeypatch):
         calls.append((json["model"], json["messages"][0].get("images")))
         if json["model"] == "moondream":
             assert len(json["messages"][0]["images"]) == 1
+            if json["messages"][0]["images"][0] == "frame-b":
+                return FakeResponse("")
             return FakeResponse("A person is speaking in front of a camera.")
         assert json["model"] == "llama3.2"
         assert "VISUAL OBSERVATIONS FROM THE ACTUAL VIDEO FRAMES" in json["messages"][0]["content"]
+        assert "frame-b" not in json["messages"][0]["content"]
+        assert json["messages"][0]["content"].count("A person is speaking") == 4
         return FakeResponse(json_module.dumps({
             "recommended_title": "A person explains a topic",
             "title_options": ["A person explains a topic"],
